@@ -1,0 +1,11 @@
+# PrimeKG sandbox v2 (build_sandbox --v2): S found with disease aliases (Mondo synonyms, MeSH terms) and
+# PubTator3 "treat" relations; relation questions end with the answer options. Exp 1 adds the
+# extract-then-compare Challenger (experiments/primekg/extract_compare.py, condition C2x) and the Solver
+# evaluation on harder question types (experiments/primekg/solver_eval.py). C1 (KG only) is dropped: ~0 in v1.
+extends: primekg.yaml
+paths:
+  kqapro_dir: data/primekg2
+  work_dir: runs/primekg2
+exp1:
+  mode_b: {conditions: [C1know, C2, C3], n_entities: 300, samples: 1}
+  solver_eval: {n_per_type: 150, seed: 0}

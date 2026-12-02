@@ -1,0 +1,20 @@
+### TASK: challenger_extract
+Read the passages about the drug {{entity}} and list the relations between this drug and diseases that the
+passages state.
+
+## Relations (knowledge-graph schema)
+- indication: the drug is used or approved to treat the disease.
+- contraindication: the drug should not be used in patients with the disease.
+- off-label use: the drug is used to treat the disease outside its approved indications.
+
+## Passages
+{{evidence}}
+
+## Instructions
+- List only relations that the passages state, one item per disease.
+- "disease" is the disease name as written in the passage.
+- Cite the passage id in "evidence_id" and give a short quote.
+- If the passages state no such relation, return an empty list.
+
+Return only a JSON object:
+{"relations": [{"disease": "<disease name>", "relation": "indication|contraindication|off-label use", "evidence_id": "<id>", "quote": "<short quote>"}]}
