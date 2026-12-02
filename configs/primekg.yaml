@@ -1,0 +1,18 @@
+# PrimeKG drug–disease sandbox (experiments/primekg/build_sandbox.py): Exp 1 Mode B and Exp 2 with the
+# Curator v2 settings. Entities are DrugBank drugs and Mondo diseases; relations are indication,
+# contraindication and off-label use; the evidence is each drug's PubMed abstracts. Mode A is not run:
+# drug–disease relations are many-to-many, and Mode A chains need one entity at every step.
+extends: exp2_v2.yaml
+paths:
+  kqapro_dir: data/primekg           # kb.json + template questions (train.json, val.json)
+  work_dir: runs/primekg             # data/ written by build_sandbox (region, passages, support)
+defects: {rate: 0.4, seeds: [0]}     # 40% of the literature-stated facts of region A
+exp1:
+  probe: {enabled: false}
+  mode_b: {conditions: [C1, C1know, C2, C3], n_entities: 300, samples: 1}   # all of region A
+exp2:
+  pool_size: 1500
+  targets: {missing_fact: 100, wrong_fact: 100, non_kg: 100}
+  challenger_cases: {n_per_class: 0}  # no Mode A tasks here
+  solver_locality_edits: 10
+  solver_locality_questions: 20
