@@ -62,6 +62,44 @@ def main() -> None:
               "value stays; harmful = accepted edits that are not true in the true KG.",
               _md(["condition", "errors", "fixed", "partial", "still open", "harmful edits", "accepted edits"], rows)]
 
+    # repair funnel: cases through a KG error vs cases where the KG is right, with and without lessons
+    rows = []
+    for c in states:
+        G = Counter()
+        for f in sorted((ctx.work / "exp3" / c).glob("r*_cases.json")):
+            for r in read_json(f):
+                g = "with lessons" if r["guided"] else "no lessons"
+                adm = bool(r.get("admitted") and not r.get("dropped"))
+                if r["truth"]["cls"].startswith("kg_error"):
+                    G[g, "kge"] += 1
+                    G[g, "exact"] += r["judged"]["exact"]
+                    G[g, "bad_key"] += r["diagnosis"] == "bad_key"
+                else:
+                    G[g, "ok"] += 1
+                    G[g, "ok_edit"] += adm
+                G[g, "harmful"] += adm and r["judged"]["harmful"]
+        for g in ("with lessons", "no lessons"):
+            if G[g, "kge"] or G[g, "ok"]:
+                rows.append([c, g, G[g, "kge"], _pc(G[g, "exact"], G[g, "kge"]), _pc(G[g, "bad_key"], G[g, "kge"]),
+                             G[g, "ok"], _pc(G[g, "ok_edit"], G[g, "ok"]), G[g, "harmful"]])
+    S["funnel"] = rows
+    parts += ["## Curator decisions over all rounds",
+              "KG error = the question goes through a KG error (the true KG answers differently); the cases with and "
+              "without lessons are the within-condition split (guided_share).",
+              _md(["condition", "cases", "KG error", "exact repair", "called bad_key", "KG right", "edited anyway",
+                   "harmful edits"], rows)]
+    if "none" in states:
+        base = [s["exact_repairs"] for s in states["none"]["rounds"]]
+        rows = []
+        for c, st in states.items():
+            if c == "none":
+                continue
+            d = [a - s["exact_repairs"] for a, s in zip(base, st["rounds"])]
+            rows.append([c, sum(x > 0 for x in d), sum(x == 0 for x in d), sum(x < 0 for x in d)])
+        S["paired_vs_none"] = rows
+        parts += ["Exact repairs per round, paired with `none` (same people each round):",
+                  _md(["condition", "rounds none repairs more", "equal", "rounds none repairs fewer"], rows)]
+
     # per-round curves
     for c, st in states.items():
         rr = []

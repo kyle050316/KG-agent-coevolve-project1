@@ -210,6 +210,10 @@ negative utility are pruned, and lessons may not contain names or specific value
 * **Scored with the true KG:** errors fixed (missing / wrong), harmful edits, edits on a correct KG, Challenger
   key accuracy, re-checks; Solver accuracy on fixed official questions every 3 rounds; one transfer round on
   test people with the frozen library.
+* **Result** ([docs/results/exp3_results.md](docs/results/exp3_results.md)): in 12 rounds, the loop without
+  lessons fixed 80/680 loop errors (Solver accuracy on probe questions through an error 21% → 31%). Every
+  lesson condition repaired less (65–71): lessons made the Curator more cautious, and label-free reflection,
+  which never sees a missed repair, learned more caution. The pilot also fixed a date-edit bug that affected Exp 2 v2.
 
 ### 1.4 Statistics and reporting
 
