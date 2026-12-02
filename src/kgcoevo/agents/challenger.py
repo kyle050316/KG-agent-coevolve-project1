@@ -34,15 +34,18 @@ def _names(store: KBStore, ids: list[str]) -> str:
     return ", ".join(f"'{store.name(e)}'" for e in ids) or "(none)"
 
 
-async def mode_a(llm, path: dict, cond: str, evb: EvidenceBuilder | None, gw: KBStore, seed: int | None = None) -> dict:
-    """Return the Challenger's decision for one path under one condition."""
+async def mode_a(llm, path: dict, cond: str, evb: EvidenceBuilder | None, gw: KBStore, seed: int | None = None,
+                 extra_rules: str = "") -> dict:
+    """Return the Challenger's decision for one path under one condition (``extra_rules``: appended to the
+    knowledge rule, e.g. the fixed rules of Exp 3)."""
     base = {"path_id": path["path_id"], "condition": cond, "llm_seed": seed}
     if cond == "B0":
         return {**base, "decision": "accept", "question": path["template_question"], "answer": path["answer_gw"],
                 "suspect_facts": [], "raw": None, "shown_pids": [], "gold_pids": [], "evidence_text": ""}
     ev = evb.path(path, cond)
     msgs = messages("challenger_mode_a", description=path["description"], path_facts=ev["path_facts"],
-                    evidence=ev["text"], condition_note=ev["note"], knowledge_rule=ev["knowledge_rule"],
+                    evidence=ev["text"], condition_note=ev["note"],
+                    knowledge_rule=(ev["knowledge_rule"] + (" " + extra_rules if extra_rules else "")),
                     mention_names=_names(gw, path["mention"]), hidden_names=_names(gw, path["hidden"]))
     raw = await llm.chat(msgs, seed=seed)
     js = extract_json(raw) or {}
@@ -56,11 +59,12 @@ async def mode_a(llm, path: dict, cond: str, evb: EvidenceBuilder | None, gw: KB
             "evidence_text": ev["text"]}
 
 
-async def mode_b(llm, eid: str, cond: str, evb: EvidenceBuilder, gw: KBStore, seed: int | None = None) -> dict:
+async def mode_b(llm, eid: str, cond: str, evb: EvidenceBuilder, gw: KBStore, seed: int | None = None,
+                 extra_rules: str = "") -> dict:
     ev = evb.entity(eid, cond)
     msgs = messages("challenger_mode_b", entity=gw.describe(eid), kg_facts=ev["kg_facts"], evidence=ev["text"],
                     allowed_keys=ev["allowed_keys"], cite_note=ev["cite_note"], source_phrase=ev["source_phrase"],
-                    knowledge_rule=ev["knowledge_rule"])
+                    knowledge_rule=(ev["knowledge_rule"] + (" " + extra_rules if extra_rules else "")))
     raw = await llm.chat(msgs, seed=seed)
     js = extract_json(raw) or {}
     gaps = js.get("gaps", [])

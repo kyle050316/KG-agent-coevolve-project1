@@ -1,0 +1,47 @@
+# Exp 3: a multi-round Challenger -> Solver -> Curator loop on a KG with many errors, training-free.
+# Only the Curator learns: it keeps a library of short lessons (after Skill Self-Play's skill library),
+# written from label-free signals; the true KG is used only for evaluation. Region B as in Exp 2 (1,000
+# people), split into loop people (lessons are learned there) and test people (transfer). Own work dir.
+#   CFG=configs/exp3.yaml bash scripts/run.sh prepare2        # regions, passages, S (CPU)
+#   python -m experiments.exp3.prepare --config configs/exp3.yaml
+#   python -m experiments.exp3.run --config configs/exp3.yaml --condition learn   (one process per condition)
+#   python -m experiments.exp3.analyze --config configs/exp3.yaml
+extends: exp2.yaml
+paths:
+  work_dir: runs/exp3
+defects: {rate: 0.30, seeds: [0]}     # of the facts Wikipedia states about the region-B people, as in Exp 1
+exp3:
+  split: {loop: 600, test: 400}
+  rounds: 12
+  per_round:
+    people: 40                         # loop people, each used once before any repeats
+    chains_per_person: 2               # Mode A chains; first fact of a key Wikipedia usually states
+    gap_people: 20                     # Mode B gap reports for the first 20 of the 40 people
+    gap_tasks_per_person: 2
+    solver_k: 4
+    recheck_k: 2                       # last round's questions with an accepted edit, asked again
+  keys: {min_facts: 20, min_support_rate: 0.30}   # "keys Wikipedia usually states", from S statistics
+  challenger:
+    evidence: C2                       # KG + Wikipedia passages, found by BM25 (no oracle passages in the loop)
+    mode_b_passages: 8                 # first passages of the person's page
+    fixed_rules: true                  # cite a passage to correct; reject a two-step path with a doubtful middle entity;
+                                       # a Mode B gap needs a cited passage (enforced in code)
+  curator:
+    evidence_k: 10
+  lessons:
+    max_size: 20
+    retrieve_top: 3
+    explore_bonus_uses: 5              # lessons used fewer times get retrieval priority
+    guided_share: 0.8                  # 20% of cases see no lessons (within-round control)
+    reflect_cases: 20
+    max_ops_per_round: 3
+    prune: {min_uses: 5, utility_below: 0.0}
+    protect_seed_rounds: 3
+    novelty_overlap_max: 0.6
+  conditions:
+    none:   {lessons: false, learn: false}
+    seed:   {lessons: true, learn: false}
+    learn:  {lessons: true, learn: true}
+    oracle: {lessons: true, learn: true, oracle_feedback: true}
+  probe: {error_questions: 150, clean_questions: 50, every: 3, solver_k: 2}
+  transfer: {people: 60, gap_people: 30}

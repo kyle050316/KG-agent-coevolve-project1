@@ -1,0 +1,32 @@
+### TASK: curator_reflect
+You maintain a small library of lessons that help a KG Curator. The Curator looks at a question the Solver
+failed, decides whether the KG is at fault, and proposes one edit, which is kept only if a passage states it.
+Lessons are short procedures, not facts: never mention a specific person, place, title, date or number.
+
+## Current lessons (id | applies when | text | statistics)
+{{library}}
+
+## Cases from this round
+{{cases}}
+
+## What the outcomes mean
+- "accepted": the cited passage states the new fact and the edit was written into the KG.
+- "not stated": the cited passage does not state the new fact; the edit was refused.
+- "kept KG value": a shown passage states the value the edit would replace; the edit was refused (the KG
+  was probably right and the answer key wrong).
+- "no citation" / "could not apply": the edit cited no shown passage, or named a wrong key, entity or value format.
+- "check failed": an accepted edit broke a structure check (two values for a single-valued key, a year where
+  a full date is expected, an object of an unusual type, a name shared by several entities).
+- "re-check": the same question asked again after the edit: "solved" or "still failing".
+{{feedback_note}}
+
+## What to do
+Look for patterns that repeat across cases, especially refused edits, failed checks and re-checks that
+still fail. Then return at most {{max_ops}} operations:
+- "add": a new lesson of 1-3 imperative sentences, with the tags that say when it applies;
+- "revise": rewrite a lesson whose cases went wrong;
+- "delete": remove a lesson that does not help.
+Allowed tags: {{tags}}. Return {"ops": []} if nothing should change.
+
+Return only a JSON object:
+{"ops": [{"op": "add", "tags": ["<tag>"], "text": "<lesson>"}, {"op": "revise", "id": "<id>", "text": "<new text>"}, {"op": "delete", "id": "<id>"}]}

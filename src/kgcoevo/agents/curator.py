@@ -232,10 +232,13 @@ def render_trajectory(traj: dict | None, store) -> str:
 
 
 async def diagnose(llm, *, question: str, answer_key: str, program_steps: str, kg_answer: str, kg_match: str,
-                   trigger: str, trajectory: str, kg_facts: str, evidence: str, seed: int | None = None) -> dict:
+                   trigger: str, trajectory: str, kg_facts: str, evidence: str, seed: int | None = None,
+                   lessons: str = "") -> dict:
+    """``lessons``: rendered lessons from earlier cases (Exp 3); empty adds nothing to the prompt."""
+    block = f"## Lessons from earlier cases (advice, not evidence)\n{lessons}\n" if lessons else ""
     msgs = messages("curator", question=question, answer_key=answer_key, program_steps=program_steps,
                     kg_answer=kg_answer, kg_match=kg_match, trigger=trigger, trajectory=trajectory,
-                    kg_facts=kg_facts, evidence=evidence)
+                    kg_facts=kg_facts, evidence=evidence, lessons=block)
     raw = await llm.chat(msgs, seed=seed)
     js = extract_json(raw) or {}
     d = str(js.get("diagnosis", "")).strip().lower()

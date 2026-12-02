@@ -21,6 +21,7 @@ Why it was flagged: {{trigger}}
 ## Evidence
 {{evidence}}
 
+{{lessons}}
 ## Diagnosis options
 - "missing_fact": a fact needed for the answer is absent from the KG, and the evidence states it.
 - "wrong_fact": a KG fact on the path has a wrong value, and the evidence states the correct one.

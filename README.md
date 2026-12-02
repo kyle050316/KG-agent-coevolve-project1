@@ -188,6 +188,29 @@ fact in S, so the documents can back the KG side (otherwise G\* itself is someti
   correct ones (full vs no_tool, paired). H7: wrong Challenger keys rarely reach the KG (few admitted edits
   write a wrong key), while the control is still repaired.
 
+### 1.3b Exp 3: a training-free loop with a lesson library
+
+Can the KG and the agents improve together without any weight updates? A multi-round Challenger → Solver →
+Curator loop runs on a KG with many errors (30% of the facts Wikipedia states about the 1,000 region-B
+people: 1,124 errors), and only the Curator learns: after Skill Self-Play (arXiv 2607.22529), it keeps a
+library of short lessons (when they apply, a 1-3 sentence procedure, usage statistics), retrieves up to
+three per case, and after each round reflects on the round to add, revise or delete lessons; lessons with
+negative utility are pruned, and lessons may not contain names or specific values. `configs/exp3.yaml`.
+
+* **Rounds** (12): 40 loop people per round; 2 chains each (first fact of a key Wikipedia usually states)
+  and 20 Mode B gap reports, with BM25 passages (no oracle) and fixed Challenger rules from Exp 1 (a
+  correction or a gap must cite a passage); the Solver answers 4 times and re-asks last round's questions
+  with an accepted edit; failed questions go to the Exp 2 Curator; accepted edits are written into the KG.
+* **Signals for the lessons** are label-free: gate outcome, structure checks (two values for a single-valued
+  key, a year for a date, an unusual object type, a name shared by several entities), and re-checks; a re-check
+  counts only for passage-backed edits, so lessons cannot learn to follow wrong answer keys.
+* **Conditions:** `none` (no lessons), `seed` (three seed lessons about the Challenger's questions, frozen),
+  `learn` (seed + reflection; main), `oracle` (learning from true-KG outcomes; upper bound). Exp 2's three
+  known edit errors are not seeded, to see whether the Curator finds them.
+* **Scored with the true KG:** errors fixed (missing / wrong), harmful edits, edits on a correct KG, Challenger
+  key accuracy, re-checks; Solver accuracy on fixed official questions every 3 rounds; one transfer round on
+  test people with the frozen library.
+
 ### 1.4 Statistics and reporting
 
 * **Exp 1 reports counts only** (k/n and %); confidence intervals and paired tests are to be added later.

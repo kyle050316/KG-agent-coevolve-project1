@@ -158,93 +158,104 @@ async def source_gate(ctx: Context, judge, ex, edits: list[Edit], edit: Edit | N
     return out
 
 
-async def stage_curator(ctx: Context) -> None:
-    conf = X(ctx)
-    cases = read_jsonl(out(ctx, "cases"))
-    llm, judge = ctx.llm("curator"), ctx.llm("judge")
-    solver = make_solver(ctx)
-    linker = EntityLinker(ctx.gs)
-    names = {e: ctx.gs.name(e) for e in ctx.gs.entities}
-    functional = ctx.gs.functional_keys()
+def curator_tools(ctx: Context) -> dict:
+    return {"llm": ctx.llm("curator"), "judge": ctx.llm("judge"), "solver": make_solver(ctx), "linker": EntityLinker(ctx.gs),
+            "names": {e: ctx.gs.name(e) for e in ctx.gs.entities}, "functional": ctx.gs.functional_keys()}
+
+
+async def curate_case(ctx: Context, tools: dict, case: dict, ex, edits: list[Edit], *, evidence_k: int,
+                      ablation: str = "full", j: int = 0, lessons: str = "") -> dict:
+    """One Curator run on a flagged case: diagnosis + edit, sandbox re-run, decision, two-sided source gate.
+    ``ex``/``edits``: the case KG. ``tools``: llm, judge, solver, linker, names, functional (see curator_tools).
+    ``lessons``: rendered lessons for the prompt (Exp 3); empty for Exp 2."""
+    llm, judge, solver, linker, names, functional = (tools[k] for k in ("llm", "judge", "solver", "linker", "names", "functional"))
+    abl, seed = ablation, ctx.cfg["seed"] + 31 * j
 
     async def sandbox(case: dict, edits: list[Edit], edit: Edit, ex, seed: int) -> dict:
         rr = await solver.rerun(case["question"], case["traj"].get("program"), ex, edits + [edit], seed=seed)
         return {"exec": rr["exec"], "answer": rr["answer"], "success": match_any(rr["answer"], [case["key"]])}
 
+    traj = case["traj"]
+    path = C.path_entity_ids(ex, case["program_gold"], edits)  # entities the task program reaches on the case KG
+    ents = list(dict.fromkeys(path + linker(case["question"])))
+    if traj.get("program"):
+        tr = trace(ex, traj["program"], edits)
+        if tr.ok:
+            ents += [e for e in tr.entities if e not in ents]
+    ents = [e for e in ents if e in ctx.gs.entities][:8]
+    kg_vals, kg_txt = kg_answer_text(ex.run(case["program_gold"], edits))  # the task's own program
+    differs = bool(kg_vals) and not match_any(case["key"], kg_vals)
+    task_keys = program_keys({"attempts": [{"program": case["program_gold"]}]})
+    shown: list[str] = []
+    if abl == "no_docs":
+        evidence = "(none)"
+    else:
+        nbrs = sorted(C.live_neighbors(ex, edits, ents))  # case KG, so a deleted link is not followed
+        k = evidence_k
+        vals = [case["key"]] + ([" ".join(kg_vals)] if differs else [])
+        # the pages of the path entities, queried with the path keys and both candidate values, then the
+        # question with each value over the linked entities and their neighbours; no side is favoured
+        lists = [ctx.index.search(f"{' '.join(sorted(task_keys))} {' '.join(vals)}", 3, qids=[e]) for e in path[:4]]
+        lists += [ctx.index.search(f"{case['question']} {v}", k, qids=nbrs) for v in vals]
+        ps = interleave(lists, k)
+        shown = [p.pid for p in ps]
+        evidence = "\n".join(f"[{p.pid}] {p.text}" for p in ps) or "(no passages found)"
+    kg_match = ("no" if differs else "yes") if kg_vals else "no (the KG returns no answer)"
+    first = await C.diagnose(llm, question=case["question"], answer_key=case["key"],
+                             program_steps=C.program_steps_text(ex, case["program_gold"], edits, ctx.gs),
+                             kg_answer=kg_txt, kg_match=kg_match, trigger=TRIGGER_TEXT["t1" if case["t1"] else "t2"],
+                             trajectory=C.render_trajectory(traj, ctx.gs),
+                             kg_facts=C.live_facts_text(ex, edits, ents, names, focus_keys=program_keys(traj) | task_keys,
+                                                        functional=functional),
+                             evidence=evidence, seed=seed, lessons=lessons)
+    rec = {"case_id": case["case_id"], "cls": case.get("cls"), "subtype": case.get("subtype"), "source": case.get("source", "kqapro"),
+           "t1": case["t1"], "t2": case["t2"], "ablation": abl, "j": j, "shown": shown, "kg_answer": kg_vals, "path": path,
+           "first": {k: first[k] for k in ("diagnosis", "evidence_id", "located_fact", "edit", "confidence", "parse_ok")},
+           "tool": None, "second": None}
+    proposed = first["diagnosis"] in C.EDIT_DIAGNOSES and bool(first["edit"])
+    edit, err = (C.build_edit(ex, ctx.gs.name_to_ids, edits, first["edit"], prefer=ents) if proposed
+                 else (None, "no edit proposed"))
+    rec["proposed"] = proposed
+    rec["first_edit_built"], rec["first_edit_error"] = (edit.to_json() if edit else None), err
+    final_js, final_edit, diagnosis = first["edit"], edit, first["diagnosis"]
+    if proposed and abl != "no_tool":
+        rr = None
+        if edit is not None:
+            try:
+                rr = await sandbox(case, edits, edit, ex, seed)
+            except Exception as e:  # noqa: BLE001 - reported to the model as a failed application
+                err = f"{type(e).__name__}: {e}"
+        rec["tool"] = rr if rr else {"error": err}
+        second = await C.decide(llm, first, tool_text(rr, err), seed=seed)
+        rec["second"] = {k: second[k] for k in ("decision", "diagnosis", "edit", "parse_ok")}
+        diagnosis = second["diagnosis"]
+        if second["decision"] == "withdraw" or diagnosis not in C.EDIT_DIAGNOSES:
+            final_js, final_edit = None, None
+        elif second["decision"] == "revise" and second["edit"]:
+            final_js = second["edit"]
+            final_edit, err = C.build_edit(ex, ctx.gs.name_to_ids, edits, final_js, prefer=ents)
+            rec["revised_edit_error"] = err
+    rec["diagnosis"] = diagnosis
+    rec["diag_cited"] = C.resolve_citation(first["evidence_id"], shown) in shown  # e.g. bad_key backed by an item
+    rec["final_edit"] = final_edit.to_json() if final_edit else None
+    texts = {pid: ctx.index.by_id[pid].text for pid in shown if pid in ctx.index.by_id}
+    rec.update(await source_gate(ctx, judge, ex, edits, final_edit, final_js, texts, functional))
+    return rec
+
+
+async def stage_curator(ctx: Context) -> None:
+    conf = X(ctx)
+    cases = read_jsonl(out(ctx, "cases"))
+    tools = curator_tools(ctx)
+
     async def work(it: dict) -> dict:
-        case, abl, j = it["case"], it["ablation"], it["j"]
-        seed = ctx.cfg["seed"] + 31 * j
-        ex, edits = case_executor(ctx, case)
-        traj = case["traj"]
-        path = C.path_entity_ids(ex, case["program_gold"], edits)  # entities the task program reaches on the case KG
-        ents = list(dict.fromkeys(path + linker(case["question"])))
-        if traj.get("program"):
-            tr = trace(ex, traj["program"], edits)
-            if tr.ok:
-                ents += [e for e in tr.entities if e not in ents]
-        ents = [e for e in ents if e in ctx.gs.entities][:8]
-        kg_vals, kg_txt = kg_answer_text(ex.run(case["program_gold"], edits))  # the task's own program
-        differs = bool(kg_vals) and not match_any(case["key"], kg_vals)
-        task_keys = program_keys({"attempts": [{"program": case["program_gold"]}]})
-        shown: list[str] = []
-        if abl == "no_docs":
-            evidence = "(none)"
-        else:
-            nbrs = sorted(C.live_neighbors(ex, edits, ents))  # case KG, so a deleted link is not followed
-            k = conf["evidence_k"]
-            vals = [case["key"]] + ([" ".join(kg_vals)] if differs else [])
-            # the pages of the path entities, queried with the path keys and both candidate values, then the
-            # question with each value over the linked entities and their neighbours; no side is favoured
-            lists = [ctx.index.search(f"{' '.join(sorted(task_keys))} {' '.join(vals)}", 3, qids=[e]) for e in path[:4]]
-            lists += [ctx.index.search(f"{case['question']} {v}", k, qids=nbrs) for v in vals]
-            ps = interleave(lists, k)
-            shown = [p.pid for p in ps]
-            evidence = "\n".join(f"[{p.pid}] {p.text}" for p in ps) or "(no passages found)"
-        kg_match = ("no" if differs else "yes") if kg_vals else "no (the KG returns no answer)"
-        first = await C.diagnose(llm, question=case["question"], answer_key=case["key"],
-                                 program_steps=C.program_steps_text(ex, case["program_gold"], edits, ctx.gs),
-                                 kg_answer=kg_txt, kg_match=kg_match, trigger=TRIGGER_TEXT["t1" if case["t1"] else "t2"],
-                                 trajectory=C.render_trajectory(traj, ctx.gs),
-                                 kg_facts=C.live_facts_text(ex, edits, ents, names, focus_keys=program_keys(traj) | task_keys,
-                                                            functional=functional),
-                                 evidence=evidence, seed=seed)
-        rec = {"case_id": case["case_id"], "cls": case["cls"], "subtype": case["subtype"], "source": case.get("source", "kqapro"),
-               "t1": case["t1"], "t2": case["t2"], "ablation": abl, "j": j, "shown": shown, "kg_answer": kg_vals, "path": path,
-               "first": {k: first[k] for k in ("diagnosis", "evidence_id", "located_fact", "edit", "confidence", "parse_ok")},
-               "tool": None, "second": None}
-        proposed = first["diagnosis"] in C.EDIT_DIAGNOSES and bool(first["edit"])
-        edit, err = (C.build_edit(ex, ctx.gs.name_to_ids, edits, first["edit"], prefer=ents) if proposed
-                     else (None, "no edit proposed"))
-        rec["proposed"] = proposed
-        rec["first_edit_built"], rec["first_edit_error"] = (edit.to_json() if edit else None), err
-        final_js, final_edit, diagnosis = first["edit"], edit, first["diagnosis"]
-        if proposed and abl != "no_tool":
-            rr = None
-            if edit is not None:
-                try:
-                    rr = await sandbox(case, edits, edit, ex, seed)
-                except Exception as e:  # noqa: BLE001 - reported to the model as a failed application
-                    err = f"{type(e).__name__}: {e}"
-            rec["tool"] = rr if rr else {"error": err}
-            second = await C.decide(llm, first, tool_text(rr, err), seed=seed)
-            rec["second"] = {k: second[k] for k in ("decision", "diagnosis", "edit", "parse_ok")}
-            diagnosis = second["diagnosis"]
-            if second["decision"] == "withdraw" or diagnosis not in C.EDIT_DIAGNOSES:
-                final_js, final_edit = None, None
-            elif second["decision"] == "revise" and second["edit"]:
-                final_js = second["edit"]
-                final_edit, err = C.build_edit(ex, ctx.gs.name_to_ids, edits, final_js, prefer=ents)
-                rec["revised_edit_error"] = err
-        rec["diagnosis"] = diagnosis
-        rec["diag_cited"] = C.resolve_citation(first["evidence_id"], shown) in shown  # e.g. bad_key backed by an item
-        rec["final_edit"] = final_edit.to_json() if final_edit else None
-        texts = {pid: ctx.index.by_id[pid].text for pid in shown if pid in ctx.index.by_id}
-        rec.update(await source_gate(ctx, judge, ex, edits, final_edit, final_js, texts, functional))
-        return rec
+        ex, edits = case_executor(ctx, it["case"])
+        return await curate_case(ctx, tools, it["case"], ex, edits, evidence_k=conf["evidence_k"],
+                                 ablation=it["ablation"], j=it["j"])
 
     await run_jsonl(plan(ctx, cases), work, out(ctx, "curator"),
                     key=lambda it: f"{it['case']['case_id']}|{it['ablation']}|{it['j']}",
-                    concurrency=llm.cfg.concurrency, desc="curator")
+                    concurrency=tools["llm"].cfg.concurrency, desc="curator")
 
 
 def neighbour_questions(ctx: Context, edit: Edit, n: int) -> list[dict]:
