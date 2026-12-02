@@ -87,6 +87,13 @@ def parse_value(executor: Executor, key: str, text: str) -> dict:
     return {"type": "string", "value": s}
 
 
+def is_relation_key(executor: Executor, key: str) -> bool:
+    """True if ``key`` names a relation. kopl's relation index is a defaultdict: a Relate over an attribute key
+    (e.g. a Solver program) inserts an empty entry, so membership alone is not enough."""
+    inv = executor.kb.relation_inv_index
+    return bool(inv.get((key, "forward")) or inv.get((key, "backward")))
+
+
 def build_edit(executor: Executor, name_to_ids: dict, edits: list[Edit] | None, js_edit: dict,
                prefer: list[str]) -> tuple[Edit | None, str]:
     """Turn the Curator's JSON edit into an Edit applicable on the current KG."""
@@ -97,7 +104,7 @@ def build_edit(executor: Executor, name_to_ids: dict, edits: list[Edit] | None, 
     subj = resolve_name(name_to_ids, str(js_edit.get("subject", "")), prefer)
     if op not in ("add", "update", "delete") or not key or subj is None:
         return None, "unresolvable edit (op/key/subject)"
-    is_rel = (key, "forward") in executor.kb.relation_inv_index or (key, "backward") in executor.kb.relation_inv_index
+    is_rel = is_relation_key(executor, key)
     current = live_entries(executor, edits, subj, key)
     new_txt = str(js_edit.get("new_value", "") or "")
     old_txt = str(js_edit.get("old_value", "") or "")
@@ -123,7 +130,11 @@ def build_edit(executor: Executor, name_to_ids: dict, edits: list[Edit] | None, 
         return Edit("delete", kind, subj, key, target["value"], None, target["qualifiers"]), ""
     if kind == "rel":
         obj = resolve_name(name_to_ids, new_txt, prefer)
+        if obj and obj == target["value"]:
+            return None, "the new value equals the current KG value"
         return (Edit("update", "rel", subj, key, target["value"], obj, target["qualifiers"]), "") if obj else (None, "unresolvable new object")
+    if _same(target["vstr"], new_txt):
+        return None, "the new value equals the current KG value"
     return Edit("update", "attr", subj, key, target["value"], parse_value(executor, key, new_txt), target["qualifiers"]), ""
 
 

@@ -26,6 +26,7 @@ still fail. Then return at most {{max_ops}} operations:
 - "add": a new lesson of 1-3 imperative sentences, with the tags that say when it applies;
 - "revise": rewrite a lesson whose cases went wrong;
 - "delete": remove a lesson that does not help.
+Lessons marked "(fixed for now)" cannot be revised or deleted yet; to change their advice, add a new lesson.
 Allowed tags: {{tags}}. Return {"ops": []} if nothing should change.
 
 Return only a JSON object:

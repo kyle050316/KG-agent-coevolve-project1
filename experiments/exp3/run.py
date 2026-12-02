@@ -393,7 +393,7 @@ async def run_round(ctx: Context, cond: str, tag: str, t: int, kg: CurrentKG, li
                     lib.record(lid, q["solved"])
         if learn:
             text, names = cases_text(ctx, recs, rechecks, lconf["reflect_cases"], oracle)
-            refl = await reflect(tools["llm"], lib, text, oracle, seed=base + 7)
+            refl = await reflect(tools["llm"], lib, text, oracle, seed=base + 7, round_no=t)
             ops_log = lib.apply_ops(refl["ops"], t, names | loop_names)
         pruned = lib.prune(t)
 
@@ -464,7 +464,8 @@ async def run_condition(ctx: Context, cond: str) -> None:
     tools = curator_tools(ctx)
     sp = d / "state.json"
     state = read_json(sp) if sp.exists() else {"done": 0, "admitted": [], "recheck": [], "harmful": [],
-                                               "library": Library(conf["lessons"], seed=True).to_json() if ccfg["lessons"] else None,
+                                               "library": Library(conf["lessons"], seed=True, seed_set=ccfg.get("seed_set")).to_json()
+                                               if ccfg["lessons"] else None,
                                                "rounds": [], "probes": []}
     lib = Library.from_json(conf["lessons"], state["library"]) if state["library"] else None
     every = conf["probe"]["every"]

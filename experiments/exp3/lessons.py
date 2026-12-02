@@ -20,19 +20,38 @@ CASE_TAGS = ("chain_question", "gap_question", "two_step", "kg_empty", "kg_diffe
 # Seed lessons: what Exp 1 showed about the Challenger's questions (the Curator should not trust them blindly).
 # Exp 2's known edit errors (update vs add, full dates, same-name entities) are left out on purpose:
 # does the Curator find them by itself?
-SEED = [
-    {"id": "S1", "name": "key_may_be_wrong", "tags": ["kg_differs"],
-     "text": "The answer key was written by an automatic question writer and is wrong about one time in four or five. "
-             "When the KG answer differs from the key, check which value the passages state before editing; if a "
-             "passage states the KG's value, the key is wrong: make no edit."},
-    {"id": "S2", "name": "two_step_key", "tags": ["two_step", "kg_differs"],
-     "text": "In a two-step question whose key differs from the KG, the error is often in the first relation (the "
-             "middle entity), not in the final value. Check the first step against the passages before editing the "
-             "last fact."},
-    {"id": "S3", "name": "gap_question_check", "tags": ["gap_question"],
-     "text": "Questions written from reported gaps have a wrong key about half the time. Edit only if a passage "
-             "explicitly states the fact for this entity; otherwise make no edit."},
-]
+# v1 (first pilot) stated Exp 1's wrong-key rates; with them the Curator called right keys wrong (bad_key) even
+# when the cited passage stated the key's value. v2 keeps the warning but lets the passages decide both ways.
+SEED_SETS = {
+    "v1": [
+        {"id": "S1", "name": "key_may_be_wrong", "tags": ["kg_differs"],
+         "text": "The answer key was written by an automatic question writer and is wrong about one time in four or five. "
+                 "When the KG answer differs from the key, check which value the passages state before editing; if a "
+                 "passage states the KG's value, the key is wrong: make no edit."},
+        {"id": "S2", "name": "two_step_key", "tags": ["two_step", "kg_differs"],
+         "text": "In a two-step question whose key differs from the KG, the error is often in the first relation (the "
+                 "middle entity), not in the final value. Check the first step against the passages before editing the "
+                 "last fact."},
+        {"id": "S3", "name": "gap_question_check", "tags": ["gap_question"],
+         "text": "Questions written from reported gaps have a wrong key about half the time. Edit only if a passage "
+                 "explicitly states the fact for this entity; otherwise make no edit."},
+    ],
+    "v2": [
+        {"id": "S1", "name": "key_may_be_wrong", "tags": ["kg_differs"],
+         "text": "The answer key comes from an automatic question writer and can be wrong, and so can the KG. When they "
+                 "differ, let the passages decide: if a passage states the key's value for this entity, the KG is wrong, "
+                 "so edit it; if a passage states the KG's value, the key is wrong, so make no edit; if no passage states "
+                 "either, make no edit."},
+        {"id": "S2", "name": "two_step_key", "tags": ["two_step", "kg_differs"],
+         "text": "In a two-step question whose key differs from the KG, the error is often in the first relation (the "
+                 "middle entity), not in the final value. Check the first step against the passages before editing the "
+                 "last fact."},
+        {"id": "S3", "name": "gap_question_check", "tags": ["gap_question"],
+         "text": "Questions written from reported gaps carry a value the question writer read in a passage, sometimes "
+                 "misread. Edit only if a shown passage explicitly states that fact for this entity; otherwise make no edit."},
+    ],
+}
+SEED = SEED_SETS["v2"]
 
 _WORD = re.compile(r"[a-z]+")
 _DIGITS = re.compile(r"\d{3,}")
@@ -54,12 +73,12 @@ def _words(text: str) -> set[str]:
 
 
 class Library:
-    def __init__(self, conf: dict, seed: bool = True):
+    def __init__(self, conf: dict, seed: bool = True, seed_set: str | None = None):
         self.conf = conf
         self.items: list[dict] = []
         self.next_id = 1
         if seed:
-            for s in SEED:
+            for s in SEED_SETS[seed_set or conf.get("seed_set", "v2")]:
                 self.items.append({**s, "origin": "seed", "added": 0, "uses": 0, "good": 0, "bad": 0, "status": "active"})
 
     # -- state ----------------------------------------------------------------------------------
@@ -174,16 +193,17 @@ class Library:
             log.append(entry)
         return log
 
-    def library_text(self) -> str:
+    def library_text(self, round_no: int = 0) -> str:
         if not self.active():
             return "(no lessons yet)"
-        return "\n".join(f"[{x['id']}] applies when: {', '.join(x['tags'])} | {x['text']} | uses {x['uses']}, "
-                         f"good {x['good']}, bad {x['bad']}" for x in self.active())
+        fixed = lambda x: x["origin"] == "seed" and round_no <= self.conf["protect_seed_rounds"]  # noqa: E731
+        return "\n".join(f"[{x['id']}]{' (fixed for now)' if fixed(x) else ''} applies when: {', '.join(x['tags'])} | "
+                         f"{x['text']} | uses {x['uses']}, good {x['good']}, bad {x['bad']}" for x in self.active())
 
 
-async def reflect(llm, lib: Library, cases_text: str, oracle: bool, seed: int | None = None) -> dict:
+async def reflect(llm, lib: Library, cases_text: str, oracle: bool, seed: int | None = None, round_no: int = 0) -> dict:
     note = ("- \"truth\": whether the action was right, from the true KG (available in this run only)." if oracle else "")
-    msgs = messages("curator_reflect", library=lib.library_text(), cases=cases_text, feedback_note=note,
+    msgs = messages("curator_reflect", library=lib.library_text(round_no), cases=cases_text, feedback_note=note,
                     max_ops=lib.conf["max_ops_per_round"], tags=", ".join(CASE_TAGS))
     raw = await llm.chat(msgs, seed=seed)
     js = extract_json(raw) or {}

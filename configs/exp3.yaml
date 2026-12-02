@@ -29,6 +29,7 @@ exp3:
   curator:
     evidence_k: 10
   lessons:
+    seed_set: v2                       # seed lessons (experiments/exp3/lessons.py SEED_SETS); a condition may override
     max_size: 20
     retrieve_top: 3
     explore_bonus_uses: 5              # lessons used fewer times get retrieval priority

@@ -228,3 +228,14 @@ def test_aggregate_samples():
     assert aggregate(s, "any")["edit"] == e1
     assert aggregate(s, "consensus", m=2)["edit"] == e1
     assert aggregate(s, "consensus", m=3)["edit"] is None
+
+
+def test_build_edit_attr_key_after_relate_over_it(store, executor):
+    """A Solver program that Relates over an attribute key must not turn that key into a relation (Exp 3 pilot bug)."""
+    from kgcoevo.agents.curator import build_edit
+    executor.run([{"function": "Find", "inputs": ["Barack Obama"]}, {"function": "Relate", "inputs": ["date of birth", "forward"]}])
+    js = {"op": "update", "subject": "Barack Obama", "key": "date of birth", "old_value": "1961-08-04", "new_value": "1961-08-05"}
+    edit, err = build_edit(executor, store.name_to_ids, [], js, prefer=[])
+    assert edit is not None and edit.kind == "attr", err
+    edit, err = build_edit(executor, store.name_to_ids, [], {**js, "op": "add", "old_value": ""}, prefer=[])
+    assert edit is not None and edit.kind == "attr", err
